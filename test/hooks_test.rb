@@ -122,6 +122,41 @@ class HooksTest < Minitest::Test
     assert_equal('x', instance.fetch(:a))
   end
 
+  def test_it_does_not_share_nested_defaults_between_instances
+    object = Object.new
+    schema = {
+      'properties' => {
+        'a' => {
+          'default' => { 'x' => [1, 'y', 'z'.freeze, nil, :sym, object, { 'w' => [] }] }
+        }
+      }
+    }
+
+    {
+      true => 'a',
+      :symbol => :a
+    }.each do |insert_property_defaults, key|
+      schemer = JSONSchemer.schema(schema, insert_property_defaults: insert_property_defaults)
+      first = {}
+      schemer.validate(first)
+      default = first.fetch(key)
+      assert_equal([1, 'y', 'z', nil, :sym], default.fetch('x').first(5))
+      assert_instance_of(Object, default.dig('x', 5))
+      refute_same(object, default.dig('x', 5))
+      assert_predicate(default.dig('x', 2), :frozen?)
+      default['v'] = 1
+      default.fetch('x') << 2
+      default.dig('x', 1) << 'y'
+      default.dig('x', 6, 'w') << 3
+      second = {}
+      schemer.validate(second)
+      assert_equal(['x'], second.fetch(key).keys)
+      assert_equal([1, 'y', 'z', nil, :sym], second.dig(key, 'x').first(5))
+      assert_equal({ 'w' => [] }, second.dig(key, 'x', 6))
+      assert_equal(7, second.dig(key, 'x').size)
+    end
+  end
+
   def test_it_does_not_fail_using_insert_defaults_when_no_properties_are_defined_by_schema
     schema = {
       '$comment' => 'Mostly empty schema'
