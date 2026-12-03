@@ -175,7 +175,7 @@ module JSONSchemer
     def resolve_ref(uri)
       pointer = ''
       if Format.valid_json_pointer?(uri.fragment)
-        pointer = URI.decode_www_form_component(uri.fragment)
+        pointer = URI_PARSER.unescape(uri.fragment)
         uri.fragment = nil
       end
 
