@@ -228,7 +228,7 @@ class RefTest < Minitest::Test
       { 'type' => 'string' }
     end
     assert(JSONSchemer.schema(schema, :ref_resolver => ref_resolver).valid?(data))
-    assert_equal(2, counts['http://example.com/1'])
+    assert_equal(1, counts['http://example.com/1'])
     assert_equal(1, counts['http://example.com/2'])
     counts.clear
     assert(JSONSchemer.schema(schema, :ref_resolver => JSONSchemer::CachedRefResolver.new(&ref_resolver)).valid?(data))
@@ -495,5 +495,180 @@ class RefTest < Minitest::Test
     a2 = schemer.ref('file:///a#two')
     assert(a2.valid?(1))
     refute(a2.valid?('1'))
+  end
+
+  def test_remote_document_is_resolved_once_per_root_schema
+    calls = Hash.new(0)
+    documents = {
+      'http://example.com/remote.json' => {
+        '$defs' => {
+          'string' => { 'type' => 'string' },
+          'integer' => { '$anchor' => 'int', 'type' => 'integer' },
+          'nested' => { '$id' => 'http://example.com/nested.json', '$ref' => 'other.json' }
+        }
+      },
+      'http://example.com/other.json' => { 'type' => 'boolean' }
+    }
+    ref_resolver = proc do |uri|
+      calls[uri.to_s] += 1
+      documents[uri.to_s]
+    end
+    schemer = JSONSchemer.schema(
+      {
+        'properties' => {
+          'a' => { '$ref' => 'http://example.com/remote.json#/$defs/string' },
+          'b' => { '$ref' => 'http://example.com/remote.json#/$defs/string' },
+          'c' => { '$ref' => 'http://example.com/remote.json#int' },
+          'd' => { '$ref' => 'http://example.com/remote.json#/$defs/nested' },
+          'e' => { '$ref' => 'http://example.com/remote.json' },
+          'f' => { '$ref' => 'http://example.com/other.json' }
+        }
+      },
+      :ref_resolver => ref_resolver
+    )
+    assert(schemer.valid?({ 'a' => 'x', 'b' => 'y', 'c' => 1, 'd' => true, 'e' => nil, 'f' => false }))
+    assert_equal(
+      ['/properties/a/$ref/type', '/properties/b/$ref/type', '/properties/c/$ref/type', '/properties/d/$ref/$ref/type', '/properties/f/$ref/type'],
+      schemer.validate({ 'a' => 1, 'b' => 2, 'c' => 'x', 'd' => 3, 'e' => nil, 'f' => 4 }, :output_format => 'basic').fetch('errors').map { |error| error.fetch('keywordLocation') }.grep(/type/)
+    )
+    assert_equal({ 'http://example.com/remote.json' => 1, 'http://example.com/other.json' => 2 }, calls)
+    remote_roots = %w[a b c d e].map { |property| schemer.ref("#/properties/#{property}").parsed.fetch('$ref').ref_schema.root }
+    assert_equal(1, remote_roots.uniq(&:object_id).size)
+    assert_same(remote_roots.first, schemer.ref('http://example.com/remote.json'))
+
+    assert(JSONSchemer.schema({ '$ref' => 'http://example.com/remote.json#int' }, :ref_resolver => ref_resolver).valid?(1))
+    assert_equal(2, calls.fetch('http://example.com/remote.json'))
+  end
+
+  def test_remote_document_is_built_again_for_a_different_meta_schema
+    meta = {
+      '$vocabulary' => {
+        'https://json-schema.org/draft/2020-12/vocab/core' => true,
+        'https://json-schema.org/draft/2020-12/vocab/applicator' => true,
+        'https://json-schema.org/draft/2020-12/vocab/validation' => true
+      },
+      'unevaluatedProperties' => false
+    }
+    schemer = JSONSchemer.schema(
+      { '$schema' => 'http://example.com/meta', '$ref' => 'http://example.com/meta' },
+      :ref_resolver => proc { |_uri| meta }
+    )
+    assert(schemer.valid?({ 'extra' => 1 }))
+    assert_equal(URI('http://example.com/meta'), schemer.ref('http://example.com/meta').meta_schema.base_uri)
+  end
+
+  def test_failed_remote_resolution_is_retried
+    documents = [nil, { 'type' => 'string' }]
+    schemer = JSONSchemer.schema({}, :ref_resolver => proc { |_uri| documents.shift })
+    assert_raises(JSONSchemer::InvalidRefResolution) { schemer.ref('http://example.com/remote.json') }
+    assert(schemer.ref('http://example.com/remote.json').valid?('x'))
+    assert_empty(documents)
+  end
+
+  def test_mutually_recursive_remote_documents
+    calls = Hash.new(0)
+    documents = {
+      'http://example.com/a.json' => {
+        'type' => 'object',
+        'properties' => { 'b' => { '$ref' => 'b.json' }, 'b2' => { '$ref' => 'b.json' } }
+      },
+      'http://example.com/b.json' => {
+        'type' => 'array',
+        'items' => { '$ref' => 'a.json' }
+      }
+    }
+    schemer = JSONSchemer.schema(
+      { 'properties' => { 'x' => { '$ref' => 'http://example.com/a.json' }, 'y' => { '$ref' => 'http://example.com/a.json' } } },
+      :ref_resolver => proc { |uri| calls[uri.to_s] += 1; documents.fetch(uri.to_s) }
+    )
+    assert(schemer.valid?({ 'x' => { 'b' => [{ 'b' => [] }], 'b2' => [{}] }, 'y' => { 'b' => [{ 'b2' => [{}] }] } }))
+    assert_equal({ 'http://example.com/a.json' => 3, 'http://example.com/b.json' => 2 }, calls)
+    assert_equal(
+      ['/properties/x/$ref/properties/b/$ref/items/$ref/properties/b/$ref/type', '/properties/y/$ref/properties/b2/$ref/items/$ref/type'],
+      schemer.validate({ 'x' => { 'b' => [{ 'b' => 1 }] }, 'y' => { 'b2' => [1] } }, :output_format => 'basic').fetch('errors').map { |error| error.fetch('keywordLocation') }.grep(/type/)
+    )
+  end
+
+  def test_shared_remote_document_uses_dynamic_scope_of_each_referrer
+    calls = 0
+    list = {
+      '$id' => 'http://example.com/list.json',
+      'type' => 'array',
+      'items' => { '$dynamicRef' => '#item' },
+      '$defs' => { 'default' => { '$dynamicAnchor' => 'item' } }
+    }
+    schemer = JSONSchemer.schema(
+      {
+        '$id' => 'http://example.com/root.json',
+        'properties' => {
+          'strings' => { '$ref' => '#/$defs/strings' },
+          'integers' => { '$ref' => '#/$defs/integers' },
+          'anything' => { '$ref' => 'list.json' }
+        },
+        '$defs' => {
+          'strings' => {
+            '$id' => 'strings.json',
+            '$ref' => 'list.json',
+            '$defs' => { 'item' => { '$dynamicAnchor' => 'item', 'type' => 'string' } }
+          },
+          'integers' => {
+            '$id' => 'integers.json',
+            '$ref' => 'list.json',
+            '$defs' => { 'item' => { '$dynamicAnchor' => 'item', 'type' => 'integer' } }
+          }
+        }
+      },
+      :ref_resolver => proc { |_uri| calls += 1; list }
+    )
+    assert(schemer.valid?({ 'strings' => ['a'], 'integers' => [1], 'anything' => ['a', 1] }))
+    assert_equal(
+      ['/strings/0', '/integers/0'],
+      schemer.validate({ 'strings' => [1], 'integers' => ['a'], 'anything' => [nil] }).map { |error| error.fetch('data_pointer') }
+    )
+    assert_equal(1, calls)
+  end
+
+  def test_remote_document_is_resolved_from_concurrent_threads
+    calls = Queue.new
+    remote = { '$defs' => { 'string' => { 'type' => 'string' } } }
+    schemer = JSONSchemer.schema(
+      { 'properties' => 8.times.to_h { |index| ["p#{index}", { '$ref' => 'http://example.com/remote.json#/$defs/string' }] } },
+      :ref_resolver => proc { |_uri| calls << true; sleep(0.01); remote }
+    )
+    results = 8.times.map do |index|
+      Thread.new { [schemer.valid?({ "p#{index}" => 'x' }), schemer.valid?({ "p#{index}" => 1 })] }
+    end.map(&:value)
+    assert_equal([[true, false]] * 8, results)
+    assert_operator(calls.size, :<=, 8)
+    assert(schemer.valid?(8.times.to_h { |index| ["p#{index}", 'x'] }))
+    assert_operator(calls.size, :<=, 8)
+    assert_same(schemer.ref('http://example.com/remote.json'), schemer.ref('http://example.com/remote.json'))
+  end
+
+  def test_nested_remote_resolution_is_retried_in_a_shared_document
+    leaf_calls = 0
+    resolver = proc do |uri|
+      if uri.to_s == 'http://example.com/wrapper.json'
+        { '$ref' => 'leaf.json#/$defs/string' }
+      else
+        leaf_calls += 1
+        leaf_calls == 1 ? nil : { '$defs' => { 'string' => { 'type' => 'string' } } }
+      end
+    end
+    schemer = JSONSchemer.schema(
+      {
+        '$id' => 'http://example.com/root.json',
+        'properties' => {
+          'a' => { '$ref' => 'wrapper.json' },
+          'b' => { '$ref' => 'wrapper.json' }
+        }
+      },
+      :ref_resolver => resolver
+    )
+    assert_raises(JSONSchemer::InvalidRefResolution) { schemer.valid?({ 'a' => 1 }) }
+    refute(schemer.valid?({ 'b' => 1 }))
+    refute(schemer.valid?({ 'a' => 1 }))
+    assert(schemer.valid?({ 'a' => 'x', 'b' => 'x' }))
+    assert_equal(2, leaf_calls)
   end
 end
