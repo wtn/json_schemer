@@ -312,6 +312,20 @@ class JSONSchemerTest < Minitest::Test
     assert_equal(JSONSchemer.draft202012, JSONSchemer::Schema.new({}).meta_schema)
   end
 
+  def test_draft4_exclusive_keywords_without_maximum_or_minimum
+    [
+      { 'exclusiveMaximum' => true },
+      { 'exclusiveMinimum' => true },
+      { 'exclusiveMaximum' => false },
+      { 'exclusiveMinimum' => false }
+    ].each do |schema|
+      schemer = JSONSchemer.schema(schema, :meta_schema => JSONSchemer.draft4)
+      assert(schemer.valid?(1))
+      assert(schemer.valid?('x'))
+      refute(schemer.valid_schema?)
+    end
+  end
+
   def test_draft4_default_id
     assert_equal(
       URI('json-schemer://schema'),
