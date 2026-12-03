@@ -262,6 +262,25 @@ class RefTest < Minitest::Test
     refute(schema.valid?({ 'foo' => 1 }))
   end
 
+  def test_it_handles_json_pointer_refs_with_plus_signs
+    schema = JSONSchemer.schema({
+      'properties' => {
+        'foo' => { '$ref' => '#/definitions/a+b' },
+        'bar' => { '$ref' => '#/definitions/a%2Bb' },
+        'baz' => { '$ref' => '#/definitions/a%20b' }
+      },
+      'definitions' => {
+        'a+b' => { 'type' => 'string' },
+        'a b' => { 'type' => 'integer' }
+      }
+    })
+    assert(schema.valid?({ 'foo' => 'x', 'bar' => 'x', 'baz' => 1 }))
+    refute(schema.valid?({ 'foo' => 1 }))
+    refute(schema.valid?({ 'bar' => 1 }))
+    refute(schema.valid?({ 'baz' => 'x' }))
+    assert(JSONSchemer.schema({ '$ref' => '#/$defs/c+d', '$defs' => { 'c+d' => true } }).valid?(1))
+  end
+
   def test_it_handles_spaces_in_schema_path
     schema = JSONSchemer.schema(Pathname.new(__dir__).join('schemas', 'sp ce', 'sp ce.json'))
     assert schema.valid?('yes')
