@@ -29,11 +29,21 @@ module JSONSchemer
     RUBY_REGEXP_RESOLVER = proc { |pattern| Regexp.new(pattern) }
     ECMA_REGEXP_RESOLVER = proc { |pattern| Regexp.new(EcmaRegexp.ruby_equivalent(pattern)) }
 
+    DEEP_CLONE = proc do |value|
+      case value
+      when Hash
+        value.transform_values(&DEEP_CLONE)
+      when Array
+        value.map(&DEEP_CLONE)
+      else
+        value.clone
+      end
+    end
     DEFAULT_PROPERTY_DEFAULT_RESOLVER = proc do |instance, property, results_with_tree_validity|
       results_with_tree_validity = results_with_tree_validity.select(&:last) unless results_with_tree_validity.size == 1
       annotations = results_with_tree_validity.to_set { |result, _tree_valid| result.annotation }
       if annotations.size == 1
-        instance[property] = annotations.first.clone
+        instance[property] = DEEP_CLONE.call(annotations.first)
         true
       else
         false
