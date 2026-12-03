@@ -176,6 +176,7 @@ module JSONSchemer
       pointer = ''
       if Format.valid_json_pointer?(uri.fragment)
         pointer = URI_PARSER.unescape(uri.fragment)
+        uri = uri.dup
         uri.fragment = nil
       end
 
@@ -190,6 +191,7 @@ module JSONSchemer
 
       unless schema
         location_independent_identifier = uri.fragment
+        uri = uri.dup
         uri.fragment = nil
         remote_schema = JSONSchemer.schema(
           ref_resolver.call(uri) || raise(InvalidRefResolution, uri.to_s),

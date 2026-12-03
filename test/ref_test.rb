@@ -515,4 +515,60 @@ class RefTest < Minitest::Test
     assert(a2.valid?(1))
     refute(a2.valid?('1'))
   end
+
+  def test_remote_dynamic_ref_with_anchor
+    tree = {
+      '$id' => 'http://example.com/tree.json',
+      '$dynamicAnchor' => 'node',
+      'type' => 'object'
+    }
+    schemer = JSONSchemer.schema(
+      {
+        '$id' => 'http://example.com/root.json',
+        '$dynamicRef' => 'tree.json#node',
+        '$defs' => {
+          'named' => {
+            '$dynamicAnchor' => 'node',
+            'required' => ['name']
+          }
+        }
+      },
+      :ref_resolver => proc { tree }
+    )
+    assert(schemer.valid?({ 'name' => 'a' }))
+    refute(schemer.valid?({}))
+    assert_equal('http://example.com/tree.json#node', schemer.parsed.fetch('$dynamicRef').ref_uri.to_s)
+  end
+
+  def test_resolve_ref_does_not_change_uri
+    remote = {
+      '$defs' => {
+        'a' => { '$anchor' => 'b', 'type' => 'integer' }
+      }
+    }
+    resolved = []
+    schemer = JSONSchemer.schema(
+      {
+        '$id' => 'http://example.com/root.json',
+        '$defs' => {
+          'a' => { 'type' => 'string' }
+        }
+      },
+      :ref_resolver => proc { |uri| resolved << uri.to_s; remote }
+    )
+    [
+      ['http://example.com/root.json#/$defs/a', '1', 1],
+      ['http://example.com/remote.json#/$defs/a', 1, '1'],
+      ['http://example.com/remote.json#b', 1, '1']
+    ].each do |ref, valid, invalid|
+      uri = URI(ref)
+      2.times do
+        ref_schema = schemer.resolve_ref(uri)
+        assert(ref_schema.valid?(valid))
+        refute(ref_schema.valid?(invalid))
+        assert_equal(ref, uri.to_s)
+      end
+    end
+    assert_equal(['http://example.com/remote.json'] * 4, resolved)
+  end
 end
