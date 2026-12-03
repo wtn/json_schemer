@@ -954,6 +954,39 @@ class JSONSchemerTest < Minitest::Test
     end
   end
 
+  def test_min_contains_is_ignored_before_draft201909
+    [
+      JSONSchemer.draft7,
+      JSONSchemer.draft6
+    ].each do |meta_schema|
+      schemer = JSONSchemer.schema({ 'contains' => { 'type' => 'integer' }, 'minContains' => 0, 'maxContains' => 1 }, :meta_schema => meta_schema)
+      refute(schemer.valid?([]))
+      refute(schemer.valid?(['a']))
+      assert(schemer.valid?([1, 2]))
+      schemer = JSONSchemer.schema({ 'contains' => { 'type' => 'integer' }, 'minContains' => 2 }, :meta_schema => meta_schema)
+      assert(schemer.valid?([1]))
+      schemer = JSONSchemer.schema({ 'contains' => { 'type' => 'integer' }, 'minContains' => 'a' }, :meta_schema => meta_schema)
+      assert(schemer.valid?([1]))
+      refute(schemer.valid?([]))
+    end
+
+    [
+      JSONSchemer.draft202012,
+      JSONSchemer.draft201909
+    ].each do |meta_schema|
+      schemer = JSONSchemer.schema({ 'contains' => { 'type' => 'integer' }, 'minContains' => 0, 'maxContains' => 1 }, :meta_schema => meta_schema)
+      assert(schemer.valid?([]))
+      assert(schemer.valid?(['a']))
+      refute(schemer.valid?([1, 2]))
+      schemer = JSONSchemer.schema({ 'contains' => { 'type' => 'integer' }, 'minContains' => 2 }, :meta_schema => meta_schema)
+      refute(schemer.valid?([1]))
+      assert(schemer.valid?([1, 2]))
+      schemer = JSONSchemer.schema({ 'contains' => { 'type' => 'integer' } }, :meta_schema => meta_schema)
+      refute(schemer.valid?([]))
+      assert(schemer.valid?([1]))
+    end
+  end
+
 private
 
   def annotation(result, keyword_location)
