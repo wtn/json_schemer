@@ -3,21 +3,29 @@ module JSONSchemer
   module OpenAPI31
     module Vocab
       module Base
-        class AllOf < Draft202012::Vocab::Applicator::AllOf
-          attr_accessor :skip_ref_once
+        SkipRef = Struct.new(:keyword, :instance_location, :absolute_keyword_location) do
+          def skip?(keyword, instance_location, absolute_keyword_location)
+            self.keyword.equal?(keyword) && self.instance_location.equal?(instance_location) && self.absolute_keyword_location == absolute_keyword_location
+          end
+        end
 
+        class AllOf < Draft202012::Vocab::Applicator::AllOf
           def validate(instance, instance_location, keyword_location, context)
+            skip_ref_once = context.skip_ref_once
             nested = []
             parsed.each_with_index do |subschema, index|
               if ref_schema = subschema.parsed['$ref']&.ref_schema
-                next if skip_ref_once == ref_schema.absolute_keyword_location
-                ref_schema.parsed['discriminator']&.skip_ref_once = schema.absolute_keyword_location
+                next if skip_ref_once&.skip?(self, instance_location, ref_schema.absolute_keyword_location)
+                if discriminator = ref_schema.parsed['discriminator']
+                  context.skip_ref_once = SkipRef.new(discriminator, instance_location, schema.absolute_keyword_location)
+                end
               end
               nested << subschema.validate_instance(instance, instance_location, join_location(keyword_location, index.to_s), context)
+              context.skip_ref_once = skip_ref_once
             end
             result(instance, instance_location, keyword_location, nested.all?(&:valid), nested)
           ensure
-            self.skip_ref_once = nil
+            context.skip_ref_once = skip_ref_once
           end
         end
 
@@ -36,8 +44,6 @@ module JSONSchemer
         class Discriminator < Keyword
           # https://spec.openapis.org/oas/v3.1.0#components-object
           FIXED_FIELD_REGEX = /\A[a-zA-Z0-9\.\-_]+$\z/
-
-          attr_accessor :skip_ref_once
 
           def error(formatted_instance_location:, **)
             "value at #{formatted_instance_location} does not match `discriminator` schema"
@@ -100,6 +106,8 @@ module JSONSchemer
           end
 
           def validate(instance, instance_location, keyword_location, context)
+            skip_ref_once = context.skip_ref_once
+
             return result(instance, instance_location, keyword_location, false) unless instance.is_a?(Hash)
 
             property_name = value.fetch('propertyName')
@@ -111,14 +119,16 @@ module JSONSchemer
 
             return result(instance, instance_location, keyword_location, false) unless subschema
 
-            return if skip_ref_once == subschema.absolute_keyword_location
-            subschema.parsed['allOf']&.skip_ref_once = schema.absolute_keyword_location
+            return if skip_ref_once&.skip?(self, instance_location, subschema.absolute_keyword_location)
+            if all_of = subschema.parsed['allOf']
+              context.skip_ref_once = SkipRef.new(all_of, instance_location, schema.absolute_keyword_location)
+            end
 
             subschema_result = subschema.validate_instance(instance, instance_location, keyword_location, context)
 
             result(instance, instance_location, keyword_location, subschema_result.valid, subschema_result.nested)
           ensure
-            self.skip_ref_once = nil
+            context.skip_ref_once = skip_ref_once
           end
         end
       end
