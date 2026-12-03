@@ -193,7 +193,46 @@ module JSONSchemer
           end
 
           def validate(instance, instance_location, keyword_location, _context)
-            result(instance, instance_location, keyword_location, !instance.is_a?(Array) || value == false || instance.size == instance.uniq.size)
+            result(instance, instance_location, keyword_location, !instance.is_a?(Array) || value == false || instance.size == unique_items(instance).size)
+          end
+
+        private
+
+          def unique_items(instance)
+            return instance.uniq unless include_decimal?(instance, true)
+            decimal = include_decimal?(instance, false)
+            instance.uniq { |item| unique_key(item, decimal) }
+          end
+
+          def include_decimal?(item, float)
+            case item
+            when Array
+              item.any? { |subitem| include_decimal?(subitem, float) }
+            when Hash
+              item.any? { |_key, subitem| include_decimal?(subitem, float) }
+            when Float
+              float
+            else
+              item.is_a?(BigDecimal)
+            end
+          end
+
+          def unique_key(item, decimal)
+            case item
+            when Array
+              item.map { |subitem| unique_key(subitem, decimal) }
+            when Hash
+              item.transform_values { |subitem| unique_key(subitem, decimal) }
+            when Float
+              return item unless item.finite?
+              return item.to_i if item.to_i == item
+              decimal ? BigDecimal(item.to_s) : item
+            when BigDecimal
+              return item unless item.finite? && item.exponent <= Float::MAX_10_EXP + 1
+              item.zero? || item.exponent >= item.split[1].size ? item.to_i : item
+            else
+              item
+            end
           end
         end
 
