@@ -68,7 +68,8 @@ module JSONSchemer
     end
 
     DATE_TIME_OFFSET_REGEX = /(Z|[\+\-]([01][0-9]|2[0-3]):[0-5][0-9])\z/i.freeze
-    DATE_TIME_SEPARATOR_CHARACTER_CLASS = '[Tt\s]'
+    DATE_TIME_SEPARATOR_CHARACTER_CLASS = '[Tt ]'
+    DATE_TIME_START_REGEX = /\A\d{4}-\d{2}-\d{2}#{DATE_TIME_SEPARATOR_CHARACTER_CLASS}/.freeze
     HOUR_24_REGEX = /#{DATE_TIME_SEPARATOR_CHARACTER_CLASS}24:/.freeze
     LEAP_SECOND_REGEX = /#{DATE_TIME_SEPARATOR_CHARACTER_CLASS}\d{2}:\d{2}:6/.freeze
     IP_REGEX = /\A[\h:.]+\z/.freeze
@@ -94,7 +95,7 @@ module JSONSchemer
       end
 
       def valid_date_time?(data)
-        return false if HOUR_24_REGEX.match?(data)
+        return false if !DATE_TIME_START_REGEX.match?(data) || HOUR_24_REGEX.match?(data)
         datetime = DateTime.rfc3339(data, Date::GREGORIAN)
         return false if LEAP_SECOND_REGEX.match?(data) && datetime.new_offset.strftime('%H:%M') != '23:59'
         DATE_TIME_OFFSET_REGEX.match?(data)
