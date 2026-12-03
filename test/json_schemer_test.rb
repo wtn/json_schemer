@@ -954,6 +954,65 @@ class JSONSchemerTest < Minitest::Test
     end
   end
 
+  def test_unique_items_compares_numbers_by_value
+    schemer = JSONSchemer.schema({ 'uniqueItems' => true })
+    refute(schemer.valid?([1, 1.0]))
+    refute(schemer.valid?([1.0, 1]))
+    refute(schemer.valid?([0, -0.0]))
+    refute(schemer.valid?([1, BigDecimal('1')]))
+    refute(schemer.valid?([1.0, BigDecimal('1')]))
+    refute(schemer.valid?([0, BigDecimal('0')]))
+    refute(schemer.valid?([0, BigDecimal('-0.0')]))
+    refute(schemer.valid?([1000000000, BigDecimal('1000000000.000')]))
+    refute(schemer.valid?([-12, BigDecimal('-12.0')]))
+    refute(schemer.valid?([BigDecimal('1.5'), BigDecimal('1.50')]))
+    refute(schemer.valid?([10**30, BigDecimal('1e30')]))
+    refute(schemer.valid?([BigDecimal('0.1234567890123456789'), BigDecimal('0.12345678901234567890')]))
+    refute(schemer.valid?([BigDecimal('1e100000000'), BigDecimal('1e100000000')]))
+    refute(schemer.valid?([BigDecimal('Infinity'), BigDecimal('Infinity')]))
+    refute(schemer.valid?([[1], [1.0]]))
+    refute(schemer.valid?([{ 'a' => 1 }, { 'a' => 1.0 }]))
+    refute(schemer.valid?([{ 'a' => [{ 'b' => 2 }] }, { 'a' => [{ 'b' => 2.0 }] }]))
+    refute(schemer.valid?([{ 'a' => 1, 'b' => 2 }, { 'b' => 2.0, 'a' => 1.0 }]))
+    refute(schemer.valid?([Float::INFINITY, Float::INFINITY]))
+    refute(schemer.valid?([1.5, BigDecimal('1.5')]))
+    refute(schemer.valid?([BigDecimal('0.1'), 0.1]))
+    refute(schemer.valid?([1.5, 1.5]))
+    refute(schemer.valid?([5e-324, BigDecimal('5e-324')]))
+    refute(schemer.valid?([[1.5], [BigDecimal('1.5')]]))
+    refute(schemer.valid?([{ 'a' => 1.5 }, { 'a' => BigDecimal('1.5') }]))
+    refute(schemer.valid?([{ 'a' => [{ 'b' => BigDecimal('1.5') }] }, { 'a' => [{ 'b' => 1.5 }] }]))
+    refute(schemer.valid?([[1.5], [1.5]]))
+    refute(schemer.valid?([{ 'a' => [1] }, { 'a' => [1] }]))
+    assert(schemer.valid?([1, 1.5]))
+    assert(schemer.valid?([0.1 + 0.2, BigDecimal('0.3')]))
+    assert(schemer.valid?([1.5, BigDecimal('1.25')]))
+    assert(schemer.valid?([{ 'a' => [1] }, { 'a' => [2] }, { 'b' => [1] }]))
+    assert(schemer.valid?([0, BigDecimal('0.001'), BigDecimal('-12.5'), -12]))
+    assert(schemer.valid?([1000000000, BigDecimal('1000000000.' + '0' * 1_000_000 + '1')]))
+    assert(schemer.valid?([Float::NAN, 1.5, BigDecimal('NaN')]))
+    assert(schemer.valid?([BigDecimal('1.5'), BigDecimal('1.' + '0' * 1_000_000 + '1'), 1]))
+    assert(schemer.valid?([BigDecimal('1e100000000'), BigDecimal('2e100000000'), 2]))
+    assert(schemer.valid?([1, true]))
+    assert(schemer.valid?([0, false]))
+    assert(schemer.valid?([1, '1']))
+    assert(schemer.valid?([[1], [1.5]]))
+    assert(schemer.valid?([{ 'a' => 1 }, { 'a' => 1.5 }]))
+    assert(schemer.valid?([{ 'a' => 1 }, { 'b' => 1.0 }]))
+    assert(schemer.valid?([Float::INFINITY, -Float::INFINITY]))
+    assert(JSONSchemer.schema({ 'uniqueItems' => false }).valid?([1, 1.0]))
+  end
+
+  def test_unique_items_ignores_bigdecimal_limit
+    schemer = JSONSchemer.schema({ 'uniqueItems' => true })
+    decimal = BigDecimal('1.' + '0' * 100 + '1')
+    limit = BigDecimal.limit(1)
+    assert(schemer.valid?([1, decimal]))
+    refute(schemer.valid?([1, BigDecimal('1')]))
+  ensure
+    BigDecimal.limit(limit)
+  end
+
 private
 
   def annotation(result, keyword_location)
