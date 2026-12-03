@@ -755,6 +755,29 @@ class FormatTest < Minitest::Test
     refute(JSONSchemer.schema({ 'format' => 'date-time' }).valid?('1998-12-31 23:58:60Z'))
   end
 
+  def test_date_time_rejects_whitespace_and_sign
+    date_time = JSONSchemer.schema({ 'format' => 'date-time' })
+    date = JSONSchemer.schema({ 'format' => 'date' })
+    time = JSONSchemer.schema({ 'format' => 'time' })
+    assert(date_time.valid?('2020-01-01T00:00:00Z'))
+    assert(date_time.valid?('2020-01-01t00:00:00z'))
+    assert(date_time.valid?('2020-01-01 00:00:00Z'))
+    refute(date_time.valid?(' 2020-01-01T00:00:00Z'))
+    refute(date_time.valid?("\n2020-01-01T00:00:00Z"))
+    refute(date_time.valid?('-2020-01-01T00:00:00Z'))
+    refute(date_time.valid?("2020-01-01\n00:00:00Z"))
+    refute(date_time.valid?("2020-01-01\t00:00:00Z"))
+    refute(date_time.valid?('2020-02-30T00:00:00Z'))
+    assert(date.valid?('2020-01-01'))
+    refute(date.valid?(' 2020-01-01'))
+    refute(date.valid?("\n2020-01-01"))
+    refute(date.valid?('-2020-01-01'))
+    refute(date.valid?('2020-02-30'))
+    assert(time.valid?('00:00:00Z'))
+    refute(time.valid?(' 00:00:00Z'))
+    refute(time.valid?("\n00:00:00Z"))
+  end
+
   def test_hostname_trailing_dot
     refute(JSONSchemer.schema({ 'format' => 'hostname' }).valid?('example.'))
   end
