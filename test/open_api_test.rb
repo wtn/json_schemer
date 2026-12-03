@@ -496,6 +496,112 @@ class OpenAPITest < Minitest::Test
     assert_equal('http://example.com/dog#/allOf/1/properties/bark/type', invalid_dog_result.dig('errors', 0, 'absoluteKeywordLocation'))
   end
 
+  def all_of_discriminator_openapi(pet: {}, cat: {}, schemas: {})
+    {
+      'openapi' => '3.1.0',
+      'components' => {
+        'schemas' => {
+          'Pet' => {
+            'type' => 'object',
+            'required' => ['petType'],
+            'properties' => {
+              'petType' => {
+                'type' => 'string'
+              }
+            }.merge(pet),
+            'discriminator' => {
+              'propertyName' => 'petType'
+            }
+          },
+          'Cat' => {
+            'allOf' => [
+              { '$ref' => '#/components/schemas/Pet' },
+              CAT_SCHEMA
+            ]
+          }.merge(cat)
+        }.merge(schemas)
+      }
+    }
+  end
+
+  def test_all_of_discriminator_after_short_circuit_before_discriminator
+    document = JSONSchemer.openapi(all_of_discriminator_openapi)
+    pet = document.schema('Pet')
+    cat = document.schema('Cat')
+
+    refute(cat.valid?({ 'petType' => 1 }))
+    refute(pet.valid?(INVALID_CAT))
+    assert(pet.valid?(MISTY))
+  end
+
+  def test_all_of_discriminator_after_short_circuit_before_all_of
+    document = JSONSchemer.openapi(all_of_discriminator_openapi(
+      :cat => { '$ref' => '#/components/schemas/Named' },
+      :schemas => { 'Named' => { 'required' => ['name'] } }
+    ))
+    pet = document.schema('Pet')
+    cat = document.schema('Cat')
+
+    refute(pet.valid?(CAT))
+    refute(cat.valid?({ 'name' => 'misty' }))
+    assert(cat.valid?(MISTY))
+  end
+
+  def test_all_of_discriminator_with_nested_discriminator
+    document = JSONSchemer.openapi(all_of_discriminator_openapi(
+      :pet => { 'friend' => { '$ref' => '#/components/schemas/Pet' } }
+    ))
+    pet = document.schema('Pet')
+    cat = document.schema('Cat')
+
+    assert(pet.valid?(MISTY.merge('friend' => MISTY)))
+    assert(cat.valid?(MISTY.merge('friend' => MISTY)))
+    assert_equal(['/friend/name'], pet.validate(MISTY.merge('friend' => INVALID_CAT)).map { |error| error.fetch('data_pointer') })
+    assert_equal(['/friend/name'], cat.validate(MISTY.merge('friend' => INVALID_CAT)).map { |error| error.fetch('data_pointer') })
+  end
+
+  def test_all_of_discriminator_with_nested_all_of
+    document = JSONSchemer.openapi(all_of_discriminator_openapi(
+      :cat => { '$ref' => '#/components/schemas/Friendly' },
+      :schemas => { 'Friendly' => { 'properties' => { 'friend' => { '$ref' => '#/components/schemas/Cat' } } } }
+    ))
+    pet = document.schema('Pet')
+    cat = document.schema('Cat')
+
+    assert(pet.valid?(MISTY.merge('friend' => MISTY)))
+    assert(cat.valid?(MISTY.merge('friend' => MISTY)))
+    assert_equal([['discriminator', '/friend'], ['required', '/friend']], pet.validate(MISTY.merge('friend' => { 'name' => 'misty' })).map { |error| error.values_at('type', 'data_pointer') })
+    assert_equal([['discriminator', '/friend'], ['required', '/friend']], cat.validate(MISTY.merge('friend' => { 'name' => 'misty' })).map { |error| error.values_at('type', 'data_pointer') })
+  end
+
+  def test_all_of_discriminator_with_concurrent_validation
+    waiting = Queue.new
+    continue = Queue.new
+    document = JSONSchemer.openapi(
+      all_of_discriminator_openapi(
+        :cat => { '$ref' => '#/components/schemas/Named' },
+        :schemas => { 'Named' => { 'properties' => { 'name' => { 'format' => 'wait' } } } }
+      ),
+      :formats => {
+        'wait' => proc do |instance, _format|
+          if instance == 'wait'
+            waiting << true
+            continue.pop
+          end
+          true
+        end
+      }
+    )
+    pet = document.schema('Pet')
+    cat = document.schema('Cat')
+
+    thread = Thread.new { pet.valid?(MISTY.merge('name' => 'wait')) }
+    waiting.pop
+    refute(cat.valid?({ 'name' => 'misty' }))
+    continue << true
+    assert(thread.value)
+  end
+
   def test_any_of_discriminator_without_matching_schema
     openapi = {
       'openapi' => '3.1.0',
