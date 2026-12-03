@@ -176,6 +176,7 @@ module JSONSchemer
       pointer = ''
       if Format.valid_json_pointer?(uri.fragment)
         pointer = URI.decode_www_form_component(uri.fragment)
+        uri = uri.dup
         uri.fragment = nil
       end
 
@@ -190,15 +191,17 @@ module JSONSchemer
 
       unless schema
         location_independent_identifier = uri.fragment
+        uri = uri.dup
         uri.fragment = nil
-        remote_schema = JSONSchemer.schema(
+        remote_key = [uri.to_s, meta_schema]
+        remote_schema = remote_schemas[remote_key] || JSONSchemer.schema(
           ref_resolver.call(uri) || raise(InvalidRefResolution, uri.to_s),
           :configuration => configuration,
           :base_uri => uri,
           :meta_schema => meta_schema,
           :ref_resolver => ref_resolver,
           :regexp_resolver => regexp_resolver
-        )
+        ).tap { |remote| @remote_schemas = remote_schemas.merge(remote_key => remote).freeze }
         remote_uri = remote_schema.base_uri.dup
         remote_uri.fragment = location_independent_identifier if location_independent_identifier
         schema = remote_schema.resources.fetch(:lexical).fetch(remote_uri)
@@ -405,6 +408,10 @@ module JSONSchemer
       end
 
       @parsed
+    end
+
+    def remote_schemas
+      @remote_schemas || {}
     end
 
     def root_keyword_location
