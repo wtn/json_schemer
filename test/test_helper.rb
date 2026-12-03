@@ -8,7 +8,7 @@ if RUBY_ENGINE == 'ruby'
   end
 end
 
-$LOAD_PATH.unshift File.expand_path("../../lib", __FILE__)
+$LOAD_PATH.unshift File.expand_path("../lib", __dir__)
 require "json_schemer"
 
 require "minitest/autorun"
