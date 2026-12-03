@@ -15,7 +15,7 @@ module JSONSchemer
           end
 
           def validate(instance, instance_location, keyword_location, _context)
-            maximum = schema.parsed.fetch('maximum').parsed
+            maximum = schema.parsed['maximum']&.parsed
             valid = !instance.is_a?(Numeric) || !value || !maximum || instance < maximum
             result(instance, instance_location, keyword_location, valid)
           end
@@ -27,7 +27,7 @@ module JSONSchemer
           end
 
           def validate(instance, instance_location, keyword_location, _context)
-            minimum = schema.parsed.fetch('minimum').parsed
+            minimum = schema.parsed['minimum']&.parsed
             valid = !instance.is_a?(Numeric) || !value || !minimum || instance > minimum
             result(instance, instance_location, keyword_location, valid)
           end
