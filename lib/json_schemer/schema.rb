@@ -72,7 +72,7 @@ module JSONSchemer
       resolve_enumerators: configuration.resolve_enumerators,
       access_mode: configuration.access_mode
     )
-      @value = deep_stringify_keys(value)
+      @value = parent ? value : deep_stringify_keys(value)
       @parent = parent
       @root = root
       @keyword = keyword

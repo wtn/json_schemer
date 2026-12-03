@@ -647,6 +647,38 @@ class JSONSchemerTest < Minitest::Test
     refute(schemer.valid?({ '2' => 'tow' }))
   end
 
+  def test_subschemas_share_stringified_value
+    schema = {
+      :properties => {
+        :a => {
+          :properties => {
+            :b => {
+              :items => { :$ref => 'http://example.com/remote' }
+            }
+          }
+        }
+      }
+    }
+    remote = { :properties => { :c => { :type => 'integer' } } }
+    schemer = JSONSchemer.schema(schema, :ref_resolver => proc { remote })
+    a = schemer.ref('#/properties/a')
+    b = schemer.ref('#/properties/a/properties/b')
+    remote_c = schemer.ref('http://example.com/remote#/properties/c')
+
+    stringified_b = { 'items' => { '$ref' => 'http://example.com/remote' } }
+    assert_equal({ 'properties' => { 'a' => { 'properties' => { 'b' => stringified_b } } } }, schemer.value)
+    assert_same(schemer.value.fetch('properties').fetch('a'), a.value)
+    assert_same(a.value.fetch('properties').fetch('b'), b.value)
+    assert_equal(stringified_b, b.value)
+    assert_equal({ 'type' => 'integer' }, remote_c.value)
+    assert_equal({ 'properties' => { 'c' => { 'type' => 'integer' } } }, remote_c.root.value)
+
+    error = schemer.validate({ :a => { :b => [{ :c => 'x' }] } }).first
+    assert_equal({ 'type' => 'integer' }, error.fetch('schema'))
+    assert_equal({ 'properties' => { 'c' => { 'type' => 'integer' } } }, error.fetch('root_schema'))
+    assert_equal('/a/b/0/c', error.fetch('data_pointer'))
+  end
+
   def test_schema_ref
     schemer = JSONSchemer.schema({
       'type' => 'integer',
