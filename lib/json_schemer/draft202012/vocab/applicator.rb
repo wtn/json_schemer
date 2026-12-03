@@ -209,7 +209,8 @@ module JSONSchemer
               annotation << index if nested_result.valid
             end
 
-            min_contains = schema.parsed['minContains']&.parsed || 1
+            min_contains = schema.parsed['minContains']
+            min_contains = min_contains.is_a?(Validation::MinContains) ? min_contains.parsed : 1
 
             result(instance, instance_location, keyword_location, annotation.size >= min_contains, nested, :annotation => annotation, :ignore_nested => true)
           end
